@@ -1,0 +1,128 @@
+@import "tailwindcss";
+
+.chat-shell {
+  --surface: #e7ebf0;
+  --shadow-dark: #c4cbd3;
+  --shadow-light: #ffffff;
+  --text: #303b48;
+  --placeholder: #697787;
+  --focus: #566e89;
+  --error: #a32727;
+
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100vw;
+  min-height: 100vh;
+  min-height: 100dvh;
+  padding: 2rem;
+  background: var(--surface);
+}
+
+.chat-card {
+  display: flex;
+  flex-direction: column;
+  width: min(100%, 720px);
+  height: min(70vh, 640px);
+  padding: 2rem;
+  border-radius: 2rem;
+  background: var(--surface);
+  box-shadow:
+    20px 20px 40px var(--shadow-dark),
+    -20px -20px 40px var(--shadow-light);
+}
+
+.chat-messages {
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+  overflow-y: auto;
+  color: var(--text);
+}
+
+.chat-message {
+  margin-bottom: 1rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.chat-error {
+  width: 100%;
+  margin: 0 0 0.75rem;
+  color: var(--error);
+}
+
+.chat-form {
+  display: flex;
+  gap: 1rem;
+  width: 100%;
+}
+
+.chat-input {
+  width: 100%;
+  min-width: 0;
+  padding: 1rem 1.25rem;
+  border: 0;
+  border-radius: 1rem;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow:
+    inset 6px 6px 12px var(--shadow-dark),
+    inset -6px -6px 12px var(--shadow-light);
+}
+
+.chat-input::placeholder {
+  color: var(--placeholder);
+}
+
+.chat-input:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 3px;
+}
+
+.chat-send {
+  padding: 0.75rem 1rem;
+  border: 0;
+  border-radius: 1rem;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow:
+    6px 6px 12px var(--shadow-dark),
+    -6px -6px 12px var(--shadow-light);
+  cursor: pointer;
+}
+
+.chat-send:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 3px;
+}
+
+.chat-send:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.dark .chat-shell {
+  --surface: #292e37;
+  --shadow-dark: #1c2026;
+  --shadow-light: #363c48;
+  --text: #f0f3f6;
+  --placeholder: #b4beca;
+  --focus: #b4beca;
+  --error: #ffb4b4;
+}
+
+@media (max-width: 480px) {
+  .chat-shell {
+    padding: 1.5rem;
+  }
+
+  .chat-card {
+    height: 75vh;
+    padding: 1.25rem;
+    border-radius: 1.5rem;
+    box-shadow:
+      12px 12px 24px var(--shadow-dark),
+      -12px -12px 24px var(--shadow-light);
+  }
+}
