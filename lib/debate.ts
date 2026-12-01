@@ -7,6 +7,11 @@ export type DebateMessage = Message & {
   provider?: "ollama" | "openai" | "mistral"
 }
 
+export type DebatePersonalities = {
+  ollama: string
+  openai: string
+}
+
 const MAX_TURNS = 5
 
 type DebateJudgment = {
@@ -17,14 +22,15 @@ type DebateJudgment = {
 
 async function fetchResponse(
   endpoint: "ollama" | "openai",
-  messages: Message[]
+  messages: Message[],
+  personality?: string
 ): Promise<string> {
   const response = await fetch(
     `http://127.0.0.1:3000/api/${endpoint}`,
     {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ messages }),
+      body: JSON.stringify({ messages, personality }),
     }
   )
   const data: unknown = await response.json()
@@ -50,7 +56,8 @@ function parseJudgment(content: string): DebateJudgment {
         "shouldIntervene" in parsed &&
         typeof parsed.shouldIntervene === "boolean" &&
         "intervention" in parsed &&
-        typeof parsed.intervention === "string"
+        typeof parsed.intervention === "string" &&
+        (!parsed.shouldIntervene || parsed.intervention.trim().length > 0)
       ) {
         return {
           winner: parsed.winner,
@@ -59,14 +66,14 @@ function parseJudgment(content: string): DebateJudgment {
         }
       }
     } catch {
-      // The fallback below keeps the debate usable if Mistral adds text around the JSON.
+      throw new Error("Mistral devolvió un veredicto no válido.")
     }
   }
 
   throw new Error("Mistral devolvió un veredicto no válido.")
 }
 
-async function judgeDebate(initialMessages: Message[], debateResults: DebateMessage[]): Promise<DebateJudgment> {
+async function getJudgment(debateResults: DebateMessage[]): Promise<DebateJudgment> {
   const apiKey = process.env.MISTRAL_API_KEY
   if (!apiKey) {
     throw new Error("Falta configurar MISTRAL_API_KEY en el servidor.")
@@ -92,12 +99,28 @@ async function judgeDebate(initialMessages: Message[], debateResults: DebateMess
     },
     body: JSON.stringify({
       model: process.env.MISTRAL_MODEL || "mistral-small-latest",
-      response_format: { type: "json_object" },
+      response_format: {
+        type: "json_schema",
+        json_schema: {
+          name: "debate_judgment",
+          strict: true,
+          schema: {
+            type: "object",
+            properties: {
+              winner: { type: "string", enum: ["ollama", "openai", "tie"] },
+              shouldIntervene: { type: "boolean" },
+              intervention: { type: "string" },
+            },
+            required: ["winner", "shouldIntervene", "intervention"],
+            additionalProperties: false,
+          },
+        },
+      },
       messages: [
         {
           role: "system",
           content:
-            "Actúa como árbitro neutral del debate. Evalúa argumentos, precisión, coherencia y claridad. Responde únicamente con un objeto JSON válido: {\"winner\":\"ollama|openai|tie\",\"shouldIntervene\":true|false,\"intervention\":\"texto breve\"}. Decide shouldIntervene como true solo si una corrección o aclaración importante es necesaria y no fue cubierta por los participantes.",
+            "Actúa como árbitro neutral del debate. Evalúa argumentos, precisión, coherencia y claridad. En winner indica exactamente ollama, openai o tie (empate). Establece shouldIntervene en true solo si es necesaria una corrección o aclaración importante no cubierta por los participantes; en ese caso, escribe la intervención en intervention. Si no es necesaria, usa false y una cadena vacía en intervention.",
         },
         {
           role: "user",
@@ -139,7 +162,28 @@ async function judgeDebate(initialMessages: Message[], debateResults: DebateMess
   return parseJudgment(data.choices[0].message.content)
 }
 
-export async function generateDebate(initialMessages: Message[]): Promise<DebateMessage[]> {
+export async function judgeDebate(debateResults: DebateMessage[]): Promise<DebateMessage> {
+  const judgment = await getJudgment(debateResults)
+  const winnerLabel =
+    judgment.winner === "ollama"
+      ? "Ollama"
+      : judgment.winner === "openai"
+        ? "ChatGPT"
+        : "Empate"
+
+  const judgmentText =
+    judgment.shouldIntervene && judgment.intervention
+      ? `Ganador: ${winnerLabel}. Intervención: ${judgment.intervention}`
+      : `Ganador: ${winnerLabel}.`
+
+  return {
+    role: "assistant",
+    content: `[Mistral] ${judgmentText}`,
+    provider: "mistral",
+  }
+}
+
+export async function generateDebate(initialMessages: Message[], personalities?: DebatePersonalities): Promise<DebateMessage[]> {
   const conversationHistory: Message[] = [...initialMessages]
   const debateResults: DebateMessage[] = [...initialMessages]
 
@@ -147,7 +191,7 @@ export async function generateDebate(initialMessages: Message[]): Promise<Debate
     const isOllamaTurn = turn % 2 === 0
     const provider = isOllamaTurn ? "ollama" : "openai"
 
-    const response = await fetchResponse(provider, conversationHistory)
+    const response = await fetchResponse(provider, conversationHistory, personalities?.[provider])
     const assistantName = isOllamaTurn ? "Ollama" : "ChatGPT"
 
     conversationHistory.push({
@@ -169,24 +213,7 @@ export async function generateDebate(initialMessages: Message[]): Promise<Debate
     }
   }
 
-  const judgment = await judgeDebate(initialMessages, debateResults)
-  const winnerLabel =
-    judgment.winner === "ollama"
-      ? "Ollama"
-      : judgment.winner === "openai"
-        ? "ChatGPT"
-        : "Empate"
-
-  const judgmentText =
-    judgment.shouldIntervene && judgment.intervention
-      ? `Ganador: ${winnerLabel}. Intervención: ${judgment.intervention}`
-      : `Ganador: ${winnerLabel}.`
-
-  debateResults.push({
-    role: "assistant",
-    content: `[Mistral] ${judgmentText}`,
-    provider: "mistral",
-  })
+  debateResults.push(await judgeDebate(debateResults))
 
   return debateResults
 }

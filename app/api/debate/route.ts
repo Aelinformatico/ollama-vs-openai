@@ -1,4 +1,4 @@
-import { isChatBody } from "@/lib/chat"
+import { isDebateBody } from "@/lib/chat"
 import { generateDebate } from "@/lib/debate"
 
 export async function POST(request: Request) {
@@ -9,12 +9,15 @@ export async function POST(request: Request) {
     return Response.json({ error: "El cuerpo de la petición no es JSON válido." }, { status: 400 })
   }
 
-  if (!isChatBody(body)) {
-    return Response.json({ error: "La conversación no es válida." }, { status: 400 })
+  if (!isDebateBody(body)) {
+    return Response.json({ error: "La pregunta, la conversación o las personalidades no son válidas." }, { status: 400 })
   }
 
   try {
-    const debate = await generateDebate(body.messages)
+    const messages = body.question !== undefined
+      ? [{ role: "user" as const, content: body.question.trim() }]
+      : body.messages
+    const debate = await generateDebate(messages, body.personalities)
     return Response.json({ debate })
   } catch (error) {
     console.error("Error en debate:", error)

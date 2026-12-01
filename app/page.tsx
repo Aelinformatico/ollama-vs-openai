@@ -1,21 +1,17 @@
 "use client"
 
-import { useState, type FormEvent } from "react"
-
-type Message = {
-  role: "user" | "assistant"
-  content: string
-}
-
-type DebateMessage = Message & {
-  provider?: "ollama" | "openai" | "mistral"
-}
+import { useEffect, useRef, useState, type FormEvent } from "react"
+import type { DebateMessage, Message } from "@/lib/debate"
+import { streamReply } from "@/lib/stream-reply"
 
 export default function Page() {
-  const [messages, setMessages] = useState<Message[]>([])
+  const [messages, setMessages] = useState<DebateMessage[]>([])
   const [input, setInput] = useState("")
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState("")
+  const controllerRef = useRef<AbortController | null>(null)
+
+  useEffect(() => () => controllerRef.current?.abort(), [])
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -24,28 +20,58 @@ export default function Page() {
 
     setLoading(true)
     setError("")
+    const controller = new AbortController()
+    controllerRef.current = controller
+    const history: Message[] = [{ role: "user", content }]
+    const transcript: DebateMessage[] = [...history]
+    setMessages(transcript)
 
     try {
-      const response = await fetch("/api/debate", {
+      for (let turn = 0; turn < 5; turn++) {
+        const provider = turn % 2 === 0 ? "ollama" : "openai"
+        const name = provider === "ollama" ? "Ollama" : "ChatGPT"
+        const index = transcript.length
+        let reply = ""
+        setMessages((previous) => [...previous, { role: "assistant", content: `[${name}] `, provider }])
+
+        for await (const chunk of streamReply(provider, history, controller.signal)) {
+          reply += chunk
+          const current = reply
+          setMessages((previous) => previous.map((message, i) =>
+            i === index ? { ...message, content: `[${name}] ${current}` } : message
+          ))
+        }
+
+        transcript.push({ role: "assistant", content: `[${name}] ${reply}`, provider })
+        history.push({ role: "assistant", content: reply })
+        if (turn < 4) history.push({ role: "user", content: "Continúa." })
+      }
+
+      const response = await fetch("/api/debate/judge", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ messages: [{ role: "user", content }] }),
+        body: JSON.stringify({ messages: transcript }),
+        signal: controller.signal,
       })
-      const data: { debate?: Message[]; error?: string } = await response.json()
+      const data: { message?: DebateMessage; error?: string } = await response.json()
 
       if (!response.ok) {
-        throw new Error(data.error || "Error al obtener respuesta.")
+        throw new Error(data.error || "Error al juzgar el debate.")
       }
-
-      if (data.debate) {
-        setMessages(data.debate)
+      if (!data.message || data.message.role !== "assistant" ||
+          data.message.provider !== "mistral" || typeof data.message.content !== "string") {
+        throw new Error("El veredicto recibido no es válido.")
       }
-
+      const verdict = data.message
+      setMessages((previous) => [...previous, verdict])
       setInput("")
     } catch (error) {
-      setError(error instanceof Error ? error.message : "Error en la conexión.")
+      if (!controller.signal.aborted) {
+        setError(error instanceof Error ? error.message : "Error en la conexión.")
+      }
     } finally {
-      setLoading(false)
+      if (!controller.signal.aborted) setLoading(false)
+      if (controllerRef.current === controller) controllerRef.current = null
     }
   }
 

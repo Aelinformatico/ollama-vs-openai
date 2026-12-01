@@ -19,7 +19,7 @@ export async function POST(request: Request) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         model: process.env.OLLAMA_MODEL || "llama3.2",
-        messages: [ollamaPersonality, ...body.messages],
+        messages: [{ ...ollamaPersonality, content: body.personality?.trim() ?? ollamaPersonality.content }, ...body.messages],
         stream: false,
       }),
     })
