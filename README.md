@@ -92,7 +92,8 @@ Para Vercel, define `OLLAMA_BASE_URL` (por ejemplo `https://ollama.com` para
 Ollama Cloud o la URL pública de tu servidor Ollama), `OLLAMA_API_KEY` si
 requiere autenticación y `OLLAMA_MODERATOR_MODEL` con un modelo disponible
 allí (por ejemplo `deepseek-v3.1:671b-cloud`). Sin `OLLAMA_BASE_URL` se usa
-`http://127.0.0.1:11434`. Tras cambiar variables, vuelve a desplegar.
+`http://127.0.0.1:11434`. También se aceptan `OLLAMA_URL` y `OLLAMA_MODEL`
+como alias. Tras cambiar variables, vuelve a desplegar.
 El servidor usa `/api/generate` con salida JSON estructurada y solicita
 desactivar el razonamiento para evitar demoras innecesarias.
 El modelo y Ollama deben estar disponibles en el equipo del servidor. La

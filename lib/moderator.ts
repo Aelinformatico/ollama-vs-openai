@@ -9,8 +9,12 @@ type LocalRequestInit = RequestInit & { targetAddressSpace?: "loopback"; dispatc
 const moderatorAgent = new Agent({ headersTimeout: 0, bodyTimeout: 0 })
 
 function ollamaEndpoint(path: string, browser: boolean): string {
-  const base = browser ? "" : (process.env.OLLAMA_BASE_URL || "").trim().replace(/\/+$/, "")
+  const base = browser ? "" : (process.env.OLLAMA_BASE_URL || process.env.OLLAMA_URL || "").trim().replace(/\/+$/, "")
   return `${base || "http://127.0.0.1:11434"}${path}`
+}
+
+function serverModel(): string {
+  return (process.env.OLLAMA_MODERATOR_MODEL || process.env.OLLAMA_MODEL || "").trim() || "deepseek-r1:1.5b"
 }
 
 function ollamaHeaders(browser: boolean): Record<string, string> {
@@ -23,7 +27,7 @@ export async function checkLocalModerator(signal: AbortSignal): Promise<void> {
 }
 
 export async function checkServerModerator(signal: AbortSignal): Promise<void> {
-  return checkModerator(signal, process.env.OLLAMA_MODERATOR_MODEL || "deepseek-r1:1.5b", false)
+  return checkModerator(signal, serverModel(), false)
 }
 
 async function checkModerator(signal: AbortSignal, model: string, browser: boolean): Promise<void> {
@@ -168,7 +172,7 @@ export async function moderateDebate(
   signal: AbortSignal
 ): Promise<{ moderation: Moderation; texto: string; expresion: DebateExpression }> {
   return parseModeratorContent(await requestModerationContent(
-    messages, signal, process.env.OLLAMA_MODERATOR_MODEL || "deepseek-r1:1.5b", false
+    messages, signal, serverModel(), false
   ))
 }
 
