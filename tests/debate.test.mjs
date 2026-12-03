@@ -622,7 +622,7 @@ test("el moderador envía el debate completo a DeepSeek y devuelve sus conclusio
     assert.equal(options.targetAddressSpace, undefined)
     const body = JSON.parse(options.body)
     assert.equal(body.model, "deepseek-test")
-    assert.equal(body.stream, false)
+    assert.equal(body.stream, true)
     assert.equal(body.think, false)
     assert.deepEqual(body.format.required, ["agreements", "disagreements", "openQuestion", "texto"])
     assert.match(body.system, /expresion/)
@@ -632,7 +632,10 @@ test("el moderador envía el debate completo a DeepSeek y devuelve sus conclusio
       "Mistral: Intervención 2", "OpenAI: Intervención 3",
       "Mistral: Intervención 4", "OpenAI: Intervención 5",
     ].join("\n"))
-    return Response.json({ response: JSON.stringify({ ...moderation, texto: "Conclusión del debate.", expresion: "wary" }) })
+    const content = JSON.stringify({ ...moderation, texto: "Conclusión del debate.", expresion: "wary" })
+    const half = Math.floor(content.length / 2)
+    const lines = [{ response: content.slice(0, half) }, { response: content.slice(half) }, { response: "", done: true }]
+    return new Response(lines.map((line) => JSON.stringify(line)).join("\n") + "\n")
   }
   const request = (messages) => new Request("http://localhost/api/debate/moderator", {
     method: "POST",

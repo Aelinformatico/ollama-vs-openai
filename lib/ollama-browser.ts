@@ -1,5 +1,5 @@
 import type { DebateMessage } from "@/lib/debate"
-import { buildModerationBody, extractOllamaError } from "@/lib/moderation-request"
+import { buildModerationBody, extractOllamaError, readOllamaGenerate } from "@/lib/moderation-request"
 
 const OLLAMA_URL = "http://127.0.0.1:11434"
 const PREFERRED_MODEL = process.env.NEXT_PUBLIC_OLLAMA_MODERATOR_MODEL || ""
@@ -38,18 +38,15 @@ export async function requestBrowserModeration(
   const response = await localFetch("/api/generate", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: buildModerationBody(model, messages),
+    body: buildModerationBody(model, messages, true),
     signal,
   })
+  if (response.ok) return readOllamaGenerate(response)
   let data: unknown
   try {
     data = await response.json()
   } catch {
     throw new Error(`Ollama devolvió JSON no válido (HTTP ${response.status}).`)
   }
-  if (!response.ok) throw new Error(extractOllamaError(response.status, data))
-  if (typeof data !== "object" || data === null || !("response" in data) || typeof data.response !== "string") {
-    throw new Error("La respuesta del moderador no es válida.")
-  }
-  return data.response
+  throw new Error(extractOllamaError(response.status, data))
 }

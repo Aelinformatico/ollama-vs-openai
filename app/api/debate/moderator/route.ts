@@ -3,6 +3,8 @@ import { getDebateMessageText, type DebateMessage } from "@/lib/debate"
 import { checkServerModerator, moderateDebate, parseModeratorContent } from "@/lib/moderator"
 import { startDebateLog } from "@/lib/debate-log"
 
+export const maxDuration = 300
+
 export async function GET(request: Request) {
   const log = startDebateLog(request, "deepseek", "comprobacion")
   try {

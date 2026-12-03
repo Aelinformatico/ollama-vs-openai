@@ -1,6 +1,6 @@
 import { isModeration, type Moderation } from "@/lib/chat"
 import { type DebateMessage } from "@/lib/debate"
-import { buildModerationBody, extractOllamaError } from "@/lib/moderation-request"
+import { buildModerationBody, extractOllamaError, readOllamaGenerate } from "@/lib/moderation-request"
 import { normalizeExpression, type DebateExpression } from "@/lib/debate-expression"
 import { Agent, type Dispatcher } from "undici"
 
@@ -103,11 +103,12 @@ async function requestModerationContent(
     const options: LocalRequestInit = {
       method: "POST",
       headers: ollamaHeaders(browser),
-      body: buildModerationBody(model, messages),
+      body: buildModerationBody(model, messages, true),
       signal,
       ...(browser ? { targetAddressSpace: "loopback" } : { dispatcher: moderatorAgent }),
     }
     const response = await fetch(ollamaEndpoint("/api/generate", browser), options)
+    if (response.ok) return await readOllamaGenerate(response)
     let data: unknown
     try {
       data = await response.json()
@@ -115,13 +116,7 @@ async function requestModerationContent(
       if (!(error instanceof SyntaxError)) throw error
       throw new Error(`Ollama devolvió JSON no válido (HTTP ${response.status}).`)
     }
-
-    if (!response.ok) throw new Error(extractOllamaError(response.status, data))
-    if (typeof data !== "object" || data === null ||
-        !("response" in data) || typeof data.response !== "string") {
-      throw new Error("La respuesta del moderador no es válida.")
-    }
-    return data.response
+    throw new Error(extractOllamaError(response.status, data))
   } catch (error) {
     if (signal.aborted) throw error
     if (error instanceof TypeError) {
