@@ -14,6 +14,7 @@ import {
   PERSONALITY_PRESETS,
 } from "@/lib/personalities"
 import { streamDebateTurn } from "@/lib/stream-reply"
+import { findBrowserModel, requestBrowserModeration } from "@/lib/ollama-browser"
 import { BoopFaceAvatar } from "@/components/boopface-avatar"
 
 type AvatarActor = "openai" | "mistral" | "deepseek"
@@ -122,17 +123,49 @@ function getTurnMetadata(message: DebateMessage) {
   return `${speaker} · ${personality}`
 }
 
+type ModerationSource = { debateId: string; browserModel: string | null }
+
+async function checkModerator(signal: AbortSignal): Promise<ModerationSource> {
+  let serverError: string
+  try {
+    const response = await fetch("/api/debate/moderator", { signal })
+    const data: unknown = await response.json()
+    if (response.ok) {
+      if (typeof data !== "object" || data === null || !("debateId" in data) || typeof data.debateId !== "string") {
+        throw new Error("El servidor no devolvió el identificador del debate.")
+      }
+      return { debateId: data.debateId, browserModel: null }
+    }
+    serverError = typeof data === "object" && data !== null &&
+      "error" in data && typeof data.error === "string" ? data.error : `Error HTTP ${response.status}.`
+  } catch (error) {
+    if (signal.aborted) throw error
+    serverError = error instanceof TypeError
+      ? "No se pudo conectar con el servidor para comprobar Ollama."
+      : error instanceof Error ? error.message : "Error desconocido."
+  }
+  try {
+    return { debateId: crypto.randomUUID(), browserModel: await findBrowserModel(signal) }
+  } catch (error) {
+    if (signal.aborted) throw error
+    throw new Error(`${serverError} Alternativa con el Ollama de este ordenador: ${error instanceof Error ? error.message : "Error desconocido."}`)
+  }
+}
+
 async function requestConclusion(
   transcript: DebateMessage[],
-  serverDebateId: string,
+  source: ModerationSource,
   signal: AbortSignal
 ): Promise<{ moderation: Moderation; turno: ModeratorTurn }> {
   let response: Response
   try {
+    const body = source.browserModel
+      ? { response: await requestBrowserModeration(transcript, source.browserModel, signal) }
+      : { messages: transcript }
     response = await fetch("/api/debate/moderator", {
       method: "POST",
-      headers: { "Content-Type": "application/json", "X-Debate-Id": serverDebateId },
-      body: JSON.stringify({ messages: transcript }),
+      headers: { "Content-Type": "application/json", "X-Debate-Id": source.debateId },
+      body: JSON.stringify(body),
       signal,
     })
   } catch (error) {
@@ -155,7 +188,7 @@ export default function Page() {
   const [messages, setMessages] = useState<DebateMessage[]>([])
   const [moderation, setModeration] = useState<Moderation | null>(null)
   const [moderatorTurn, setModeratorTurn] = useState<ModeratorTurn | null>(null)
-  const [retryModeration, setRetryModeration] = useState<{ transcript: DebateMessage[]; serverDebateId: string } | null>(null)
+  const [retryModeration, setRetryModeration] = useState<{ transcript: DebateMessage[]; source: ModerationSource } | null>(null)
   const [sampleMode, setSampleMode] = useState(false)
   const [debateId, setDebateId] = useState(0)
   const [selectedDebateTurn, setSelectedDebateTurn] = useState(1)
@@ -288,26 +321,10 @@ export default function Page() {
     setRetryModeration(null)
 
     try {
-      setStatus("Comprobando Ollama en el servidor...")
-      updateAvatar("deepseek", "waiting", "Comprobando Ollama en el servidor")
-      let checkResponse: Response
-      try {
-        checkResponse = await fetch("/api/debate/moderator", { signal: controller.signal })
-      } catch (error) {
-        if (controller.signal.aborted || !(error instanceof TypeError)) throw error
-        throw new Error("No se pudo conectar con el servidor para comprobar Ollama.")
-      }
-      if (!checkResponse.ok) {
-        const data: unknown = await checkResponse.json()
-        throw new Error(typeof data === "object" && data !== null &&
-          "error" in data && typeof data.error === "string" ? data.error : `Error HTTP ${checkResponse.status}.`)
-      }
-      const checkData: unknown = await checkResponse.json()
-      if (typeof checkData !== "object" || checkData === null ||
-          !("debateId" in checkData) || typeof checkData.debateId !== "string") {
-        throw new Error("El servidor no devolvió el identificador del debate.")
-      }
-      const serverDebateId = checkData.debateId
+      setStatus("Comprobando Ollama...")
+      updateAvatar("deepseek", "waiting", "Comprobando Ollama")
+      const moderationSource = await checkModerator(controller.signal)
+      const serverDebateId = moderationSource.debateId
       stopBusyAvatar("deepseek")
       for (let turn = 0; turn < 5; turn++) {
         const provider = turn % 2 === 0 ? "openai" : "mistral"
@@ -381,10 +398,10 @@ export default function Page() {
 
       currentActor = "deepseek"
       phase = "la moderación de DeepSeek mediante Ollama"
-      setStatus("La moderadora DeepSeek está analizando el debate en el servidor...")
+      setStatus("La moderadora DeepSeek está analizando el debate...")
       updateAvatar("deepseek", "waiting", "Analizando acuerdos y desacuerdos")
-      setRetryModeration({ transcript: [...transcript], serverDebateId })
-      const data = await requestConclusion(transcript, serverDebateId, controller.signal)
+      setRetryModeration({ transcript: [...transcript], source: moderationSource })
+      const data = await requestConclusion(transcript, moderationSource, controller.signal)
       setModeration(data.moderation)
       setModeratorTurn(data.turno)
       setRetryModeration(null)
@@ -418,10 +435,10 @@ export default function Page() {
     controllerRef.current = controller
     setLoading(true)
     setError("")
-    setStatus("La moderadora DeepSeek está analizando el debate en el servidor...")
+    setStatus("La moderadora DeepSeek está analizando el debate...")
     updateAvatar("deepseek", "waiting", "Analizando acuerdos y desacuerdos")
     try {
-      const data = await requestConclusion(retryModeration.transcript, retryModeration.serverDebateId, controller.signal)
+      const data = await requestConclusion(retryModeration.transcript, retryModeration.source, controller.signal)
       setModeration(data.moderation)
       setModeratorTurn(data.turno)
       setRetryModeration(null)
