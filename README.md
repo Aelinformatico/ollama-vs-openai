@@ -1,81 +1,181 @@
-# Debate entre Ollama y ChatGPT
+# Debate entre OpenAI y Mistral
 
-## Chat con Ollama
+## Ollama para la moderación
 
-La página llama directamente desde el navegador a Ollama en
-`http://localhost:11434/api/chat` y muestra su respuesta en streaming. Instala
-e inicia Ollama en el equipo donde se abre la página e instala el modelo:
+La tarjeta principal usa OpenAI y Mistral como participantes; sus claves se
+mantienen en el servidor. Configura `OPENAI_API_KEY` y `MISTRAL_API_KEY` en
+`.env.local` para desarrollo o como variables de entorno del servidor en
+Vercel. No uses el prefijo `NEXT_PUBLIC_` para las claves.
 
-```powershell
-ollama pull deepseek-r1:8b
-```
-
-Opcionalmente, configura `NEXT_PUBLIC_OLLAMA_URL` y
-`NEXT_PUBLIC_OLLAMA_MODEL`. Por defecto son `http://localhost:11434` y
-`deepseek-r1:8b`. En Vercel, estas variables se incorporan al código del
-navegador durante la compilación: vuelve a desplegar tras modificarlas y no
-incluyas secretos en ellas.
-
-OpenAI y el árbitro Mistral siguen llamándose desde rutas del servidor. Configura
-`OPENAI_API_KEY` y `MISTRAL_API_KEY` como variables de entorno del servidor en
-Vercel y vuelve a desplegar. No uses el prefijo `NEXT_PUBLIC_` para las claves.
-En desarrollo local, configúralas en `.env.local`. Las personalidades
-predeterminadas se pueden modificar por separado en `lib/personalities.ts`.
-
-### Permitir el origen de Vercel en Ollama (Windows)
-
-La ruta de API de Vercel se ejecuta en Vercel, por lo que su `localhost` no es tu
-ordenador. El navegador, en cambio, accede al Ollama del equipo del visitante.
-Para autorizar tu web:
-
-1. Copia el origen exacto de tu despliegue, por ejemplo
-   `https://mi-proyecto.vercel.app`, sin barra final ni rutas.
-2. Sal de Ollama desde el icono de la bandeja de Windows.
-3. En «Editar las variables de entorno de la cuenta», crea o edita
-   `OLLAMA_ORIGINS` con ese origen. Si ya hay otros orígenes necesarios,
-   consérvalos separados por comas. Evita `*`: permitiría a cualquier web
-   solicitar acceso a tu Ollama.
-4. Inicia Ollama de nuevo desde el menú Inicio y comprueba que el modelo esté
-   instalado con `ollama list`.
-5. En PowerShell, sustituye el origen de ejemplo y comprueba la preflight CORS:
-
-```powershell
-curl.exe -i -X OPTIONS http://localhost:11434/api/chat `
-  -H "Origin: https://mi-proyecto.vercel.app" `
-  -H "Access-Control-Request-Method: POST" `
-  -H "Access-Control-Request-Headers: content-type"
-```
-
-La respuesta debe permitir `POST` y contener `Access-Control-Allow-Origin` con
-el origen de la web. `curl` no aplica las restricciones del navegador: también
-hay que probar la página real y conceder el permiso de acceso a la red local o
-loopback si el navegador lo solicita. Para otro dominio o una URL de vista
-previa distinta, añade ese origen concreto. No es necesario exponer Ollama en
-la red ni modificar `OLLAMA_HOST`.
+DeepSeek modera el debate mediante Ollama en el equipo donde se ejecuta el
+servidor de Next.js. Instala Ollama allí, ejecútalo y descarga el modelo con
+`ollama pull deepseek-r1:1.5b`. El servidor comprueba la conexión y el modelo
+antes de iniciar las intervenciones.
 
 ### Limitaciones
 
-- Cada visitante necesita Ollama y el modelo instalados en su propio equipo:
-  `localhost` no apunta al ordenador del propietario de la web.
-- Chrome y otros navegadores compatibles pueden pedir permiso para acceder a
-  loopback; el comportamiento de Firefox y Safari depende de su versión y sus
-  políticas de red local y contenido mixto. Una respuesta correcta de `curl`
-  no garantiza compatibilidad.
-- La URL, el nombre del modelo, la personalidad de Ollama y el texto enviado a
-  Ollama son visibles en el navegador. Las conversaciones se envían también a
-  OpenAI y Mistral para generar y juzgar el debate; sus claves permanecen en el
-  servidor. Las rutas públicas de OpenAI y Mistral pueden generar costes si
-  terceros las usan; protege el despliegue antes de hacerlo público.
-- Si quieres que todos usen tu mismo Ollama sin instalarlo, necesitas un
-  servicio accesible desde el servidor, con HTTPS, autenticación, límites y
-  controles de acceso, o un proveedor alojado. No expongas directamente el
-  puerto de Ollama sin protección.
+- `127.0.0.1` apunta al servidor, no al ordenador del visitante. En Vercel no
+  apunta tampoco al ordenador del propietario: esta configuración requiere
+  Ollama en el mismo entorno del servidor y no funciona con Ollama instalado
+  solamente en el ordenador del usuario.
+- Las intervenciones se envían a OpenAI y Mistral y la transcripción completa
+  se envía al servidor para su moderación. Las claves permanecen en el servidor.
+  Las rutas públicas de ambos proveedores pueden generar costes si terceros las
+  usan; protege el despliegue antes de hacerlo público.
 
-## Debate entre Ollama y ChatGPT
+## Debate entre OpenAI y Mistral
 
-Escribe un tema para debatir y ambas IA responden por turnos durante 5 turnos totales con respuestas breves.
-Al finalizar, Mistral evalúa el debate, declara un ganador o empate y puede añadir una intervención breve si considera necesaria una corrección o aclaración importante.
+El fondo utiliza el vídeo `public/fondo.mp4`, en bucle y sin sonido. Si el
+usuario prefiere reducir el movimiento, se muestra el fondo estático.
+
+Escribe un tema para debatir y OpenAI y Mistral responden por turnos durante
+5 turnos totales.
+Cada respuesta debe tener como máximo cinco líneas de texto separadas por saltos
+de línea. Si un modelo añade más, los saltos sobrantes se sustituyen por
+espacios, sin eliminar texto; el debate continúa con ese mismo contenido. Los
+saltos de línea visuales por el ancho de la pantalla no cuentan para este límite.
+Cada turno posterior incluye explícitamente la intervención anterior para que el participante pueda responder a sus argumentos.
+Cada petición a `POST /api/debate/turn` incluye la pregunta original, el modelo,
+el perfil seleccionado y el historial. El servidor rechaza preguntas vacías, historiales vacíos o sin mensaje del
+usuario, mensajes sin contenido o con roles desconocidos, y modelos o perfiles
+desconocidos antes de llamar a OpenAI o Mistral.
+Si se envía un tema vacío, la interfaz muestra un error sin hacer ninguna
+petición. El servidor también rechaza y registra las peticiones directas con
+un tema vacío, sin registrar su contenido ni consultar a ningún modelo.
+Si falla un proveedor, su turno indica cuál ha fallado y muestra el error o el
+tiempo de espera. Si falla la comprobación o la moderación con Ollama, se
+identifica esa fase y se muestra el error sin inventar una conclusión.
+Si falla la moderación después de los cinco turnos, «Reintentar síntesis» vuelve
+a consultar únicamente a DeepSeek con la transcripción existente, sin repetir
+las llamadas a OpenAI o Mistral. El error de repetición de tokens significa que
+Ollama detuvo la generación; un reintento no garantiza que el modelo lo resuelva.
+Al finalizar, el navegador envía la transcripción completa a
+`POST /api/debate/moderator`. El servidor la envía a Ollama y valida la
+respuesta de DeepSeek.
+El servidor escribe en su consola registros JSON de inicio y fin para la
+comprobación de Ollama, cada turno de OpenAI o Mistral y la moderación de
+DeepSeek. `debateId` relaciona las operaciones del debate y `callId` identifica
+cada una; el registro final indica resultado, duración y, si corresponde, el
+estado HTTP devuelto por la ruta del proveedor. No se registran claves,
+cabeceras, preguntas, transcripciones ni detalles de los errores en estos
+registros. Las llamadas directas a estas rutas sin identificador reciben uno
+generado por el servidor y no quedan agrupadas automáticamente. Los registros
+aparecen en la terminal de Next.js o en los logs del alojamiento; su retención
+depende del entorno.
+La moderadora muestra los acuerdos, los
+desacuerdos y una cuestión abierta; si no identifica acuerdos o desacuerdos,
+lo indica sin inventarlos. La conclusión aparece debajo de todos los turnos.
+Tres avatares BoopFace de distintos colores representan a OpenAI, Mistral y
+DeepSeek, identificada como moderadora. Los avatares se animan mientras esperan
+y responden; después reproducen la expresión elegida por el modelo para cada
+intervención. La personalidad y la expresión son independientes.
+Cada intervención y la conclusión llevan el nombre y el color del avatar correspondiente.
+La tarjeta permite editar las personalidades de OpenAI y Mistral y consultar el
+tema, las intervenciones y la conclusión de la moderadora. Los botones
+«Anterior» y «Siguiente» recorren los turnos recibidos; los filtros permiten
+mostrar los de cada participante y ocultar o mostrar la conclusión de DeepSeek.
+El contador refleja solo los turnos recibidos que coinciden con los filtros.
+La transcripción y los controles son accesibles con el teclado: usa Tab para
+desplazarte entre ellos y Enter o Espacio para activar los botones.
+
+La llamada a Ollama se hace desde el **servidor**, a
+`http://127.0.0.1:11434`, y usa `deepseek-r1:1.5b` por defecto para reducir
+el tiempo y la memoria necesarios. Instálalo en el equipo del servidor:
+
+```powershell
+ollama pull deepseek-r1:1.5b
+```
+
+El modelo más pequeño puede ser menos preciso. Opcionalmente,
+`OLLAMA_MODERATOR_MODEL` selecciona otro modelo instalado en ese Ollama.
+El servidor usa `/api/generate` con salida JSON estructurada y solicita
+desactivar el razonamiento para evitar demoras innecesarias.
+El modelo y Ollama deben estar disponibles en el equipo del servidor. La
+generación de la moderación no tiene límite de tiempo en la aplicación ni en
+su cliente HTTP, aunque el servidor o el servicio de alojamiento pueden
+imponer sus propios límites. El servidor requiere Node.js 20.18.1 o posterior.
+
+Para comprobarlo, reinicia Next.js, abre las herramientas del navegador en
+«Red» y completa un debate. En la petición `POST /api/debate/moderator`,
+«Carga útil» contiene `messages` con la transcripción; una respuesta correcta contiene
+`moderation` con `agreements`, `disagreements` y
+`openQuestion`, además de `turno` con `modelo`, `personalidad`, `texto` y
+`expresion` para la conclusión de DeepSeek. La respuesta incluye también
+`turnos`, una lista ordenada de las intervenciones del debate con `modelo` y
+`texto`, separada de la conclusión de la moderadora.
+Por ejemplo:
+
+```json
+{
+  "moderation": {
+    "agreements": ["Ambos reconocen beneficios."],
+    "disagreements": ["Difieren sobre el coste."],
+    "openQuestion": "¿Cómo se financiaría?"
+  },
+  "turno": { "modelo": "deepseek", "personalidad": "moderadora", "texto": "Hay puntos en común y diferencias.", "expresion": "ponder" },
+  "turnos": [
+    { "modelo": "openai", "texto": "La propuesta tiene beneficios." },
+    { "modelo": "mistral", "texto": "El coste debe evaluarse." }
+  ]
+}
+```
+
+Las llamadas a `/api/show` y `/api/generate` se realizan desde
+el servidor al Ollama local. No compartas la transcripción si contiene
+información privada.
+
+OpenAI y Mistral tienen selectores de personalidad independientes con seis
+opciones: analítica, escéptica, pragmática, creativa, empática y estratega. Al
+seleccionar una se muestra su descripción breve y se actualizan las
+instrucciones del participante; estas también se pueden editar.
+Las respuestas muestran como máximo cinco líneas hasta pulsar «Ver más»; el
+contenido completo sigue formando parte del contexto y de la transcripción.
 Requiere `OPENAI_API_KEY` y `MISTRAL_API_KEY` configurados en `.env.local`.
+
+### Expresiones de BoopFace
+
+Cada participante devuelve JSON con `texto` y `expresion`. El servidor añade
+`modelo` y la `personalidad` seleccionada, y valida la expresión. La moderadora
+devuelve también su conclusión y expresión junto a los acuerdos y desacuerdos.
+Si falta la expresión o no es válida, se conserva el texto y se usa `idle`.
+Ejemplo de turno:
+
+```json
+{
+  "modelo": "mistral",
+  "personalidad": "esceptica",
+  "texto": "¿Qué evidencias respaldan la propuesta?",
+  "expresion": "wary"
+}
+```
+
+Los 28 estados disponibles para los tres avatares son:
+
+| Estado | Valor | Estado | Valor |
+| --- | --- | --- | --- |
+| Reposo | `idle` | Aburrido | `bored` |
+| Espera · giro | `waiting-spin` | Espera · vuelta | `waiting-wrap` |
+| Espera · ola | `waiting-wave` | Escribiendo | `input` |
+| Asentir | `affirm` | Éxito | `success` |
+| Fallo | `failure` | Recelo | `wary` |
+| Inspeccionar | `inspect` | Observar | `observe` |
+| Pensar | `think` | Reflexionar | `ponder` |
+| Reverencia | `bow` | Enfadado | `angry` |
+| Rechazar | `refuse` | Negar | `shake` |
+| Sorpresa | `surprise` | Amor | `love` |
+| Guiño | `wink` | Presumido | `smug` |
+| Rebotar | `bounce` | Rebotar presumido | `smug-bounce` |
+| Mareado | `dizzy` | Aleatorio | `random` |
+| Dormir | `sleep` | Despertar | `wake` |
+
+Al llegar un turno se reproduce su expresión y, al navegar por los turnos, se
+reproduce la del turno visible. Para
+comprobar todos los estados sin llamar a los modelos, pulsa «Probar los 28
+estados de BoopFace». El ejemplo reparte los turnos entre los tres avatares y
+permite reproducir cada uno directamente. La tabla de estados se puede
+desplazar para consultar la lista completa. Para observar `wake`, reproduce
+antes `sleep` en DeepSeek y espera a que se duerma. Los estados de espera y
+`input` permanecen activos hasta que otra acción los sustituye.
 
 La ruta anterior `POST /api/debate` acepta una pregunta y las personalidades de
 los dos participantes como texto, pero ejecuta Ollama desde el servidor. Usa
@@ -94,12 +194,42 @@ antigua, `OLLAMA_MODEL` selecciona el modelo del servidor (por defecto
 }
 ```
 
-La respuesta mantiene el formato `{"debate":[...]}`. Las personalidades son
-opcionales; si se omiten, se usan las predeterminadas. Sigue admitiéndose el
+La respuesta JSON incluye los turnos y el veredicto de Mistral en `debate`,
+con `role`, `provider` para cada asistente generado y `content`. La síntesis
+de DeepSeek aparece por separado en `moderation`:
+
+```json
+{
+  "debate": [
+    { "role": "user", "content": "¿Debe ampliarse el transporte público?" },
+    { "role": "assistant", "provider": "ollama", "content": "[Ollama] Primer argumento." },
+    { "role": "assistant", "provider": "openai", "content": "[ChatGPT] Respuesta." },
+    { "role": "assistant", "provider": "ollama", "content": "[Ollama] Réplica." },
+    { "role": "assistant", "provider": "openai", "content": "[ChatGPT] Segunda respuesta." },
+    { "role": "assistant", "provider": "ollama", "content": "[Ollama] Argumento final." },
+    { "role": "assistant", "provider": "mistral", "content": "[Mistral] Ganador: Empate." }
+  ],
+  "moderation": {
+    "agreements": ["El transporte público aporta beneficios."],
+    "disagreements": ["Difieren sobre las prioridades de inversión."],
+    "openQuestion": "¿Cómo se financiaría la ampliación?"
+  }
+}
+```
+
+La síntesis se obtiene de las intervenciones, sin incluir el veredicto. Si
+falla la moderación, el endpoint devuelve un error y no un resultado completo.
+La interfaz con streaming utiliza las rutas por separado; no llama a
+`POST /api/debate`.
+
+Las personalidades son opcionales; si se omiten, se usan las predeterminadas. Sigue admitiéndose el
 formato anterior `{"messages":[{"role":"user","content":"..."}]}` en lugar de
 `question`. No se pueden enviar ambos campos a la vez. Si se proporciona
 `personalities`, deben incluirse textos no vacíos para `ollama` y `openai`.
-Mistral conserva su papel de árbitro neutral.
+Si el historial de entrada contiene mensajes de asistente sin `provider`, se
+mantienen tal como se enviaron y no se atribuyen a un participante.
+Esta ruta heredada conserva Mistral como árbitro; la interfaz principal usa
+Mistral como participante.
 
 ## Endpoint de OpenAI
 
@@ -107,13 +237,20 @@ Añade tu clave al archivo `.env.local` (sin compartirla) y reinicia Next.js:
 
 ```env
 OPENAI_API_KEY=tu_clave
-OPENAI_MODEL=gpt-4o-mini
 ```
 
-`OPENAI_MODEL` es opcional; por defecto se usa `gpt-4o-mini`. Envía una
+OpenAI está fijado en `gpt-4o-mini`. Mistral usa el valor de `MISTRAL_MODEL`
+configurado en `.env.local` o `mistral-small-latest` si no se define. Envía una
 petición `POST /api/openai` con `{"messages":[{"role":"user","content":"Hola"}]}`.
 Devuelve `{"message":"..."}`. Si se añade `"stream": true`, devuelve eventos
 SSE y la página los muestra progresivamente.
+
+## Endpoint de Mistral
+
+La ruta `POST /api/mistral` acepta los mismos campos que la ruta de OpenAI y usa
+`MISTRAL_API_KEY` junto con `MISTRAL_MODEL` (por defecto
+`mistral-small-latest`). La clave se lee solo en el servidor desde `.env.local`;
+no se muestra ni se envía al navegador.
 
 This is a Next.js template with shadcn/ui.
 

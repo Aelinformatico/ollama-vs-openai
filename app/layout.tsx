@@ -20,11 +20,14 @@ export default function RootLayout({
 }>) {
   return (
     <html
-      lang="en"
+      lang="es"
       suppressHydrationWarning
       className={`${fontSans.variable} ${fontMono.variable} font-sans antialiased`}
     >
       <body>
+        <video className="background-video" autoPlay loop muted playsInline aria-hidden="true">
+          <source src="/fondo.mp4" type="video/mp4" />
+        </video>
         <ThemeProvider>{children}</ThemeProvider>
       </body>
     </html>

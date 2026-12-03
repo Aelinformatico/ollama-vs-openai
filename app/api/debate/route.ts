@@ -1,5 +1,6 @@
 import { isDebateBody } from "@/lib/chat"
 import { generateDebate } from "@/lib/debate"
+import { moderateDebate } from "@/lib/moderator"
 
 export async function POST(request: Request) {
   let body: unknown
@@ -18,7 +19,8 @@ export async function POST(request: Request) {
       ? [{ role: "user" as const, content: body.question.trim() }]
       : body.messages
     const debate = await generateDebate(messages, body.personalities)
-    return Response.json({ debate })
+    const result = await moderateDebate(debate.slice(0, -1), request.signal)
+    return Response.json({ debate, moderation: result.moderation })
   } catch (error) {
     console.error("Error en debate:", error)
     return Response.json(

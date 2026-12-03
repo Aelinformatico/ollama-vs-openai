@@ -1,5 +1,7 @@
 import { isChatBody } from "@/lib/chat"
+import { FIXED_OPENAI_MODEL, isOpenAIModel } from "@/lib/models"
 import { openaiPersonality } from "@/lib/personalities"
+import { providerHttpError, providerRequestError } from "@/lib/provider-errors"
 
 export async function POST(request: Request) {
   let body: unknown
@@ -13,10 +15,17 @@ export async function POST(request: Request) {
     return Response.json({ error: "La conversación no es válida." }, { status: 400 })
   }
 
+  if ("model" in body && body.model !== "" && !isOpenAIModel(body.model)) {
+    return Response.json({ error: "El modelo de OpenAI no es válido." }, { status: 400 })
+  }
+
   if ("stream" in body && typeof body.stream !== "boolean") {
     return Response.json({ error: "El valor de stream no es válido." }, { status: 400 })
   }
   const stream = "stream" in body && body.stream === true
+  if ("json" in body && typeof body.json !== "boolean") {
+    return Response.json({ error: "El valor de json no es válido." }, { status: 400 })
+  }
 
   const apiKey = process.env.OPENAI_API_KEY
   if (!apiKey) {
@@ -31,22 +40,19 @@ export async function POST(request: Request) {
         Authorization: `Bearer ${apiKey}`,
       },
       body: JSON.stringify({
-        model: process.env.OPENAI_MODEL || "gpt-4o-mini",
+        model: "model" in body && isOpenAIModel(body.model)
+          ? body.model
+          : FIXED_OPENAI_MODEL,
         messages: [{ ...openaiPersonality, content: body.personality?.trim() ?? openaiPersonality.content }, ...body.messages],
         stream,
+        ...("json" in body && body.json === true ? { response_format: { type: "json_object" } } : {}),
       }),
       signal: request.signal,
     })
 
     if (!response.ok) {
-      const data: unknown = await response.json()
-      const detail =
-        typeof data === "object" && data !== null &&
-        "error" in data && typeof data.error === "object" && data.error !== null &&
-        "message" in data.error && typeof data.error.message === "string"
-          ? data.error.message
-          : "OpenAI no pudo procesar la petición."
-      return Response.json({ error: detail }, { status: 502 })
+      const error = await providerHttpError(response, "OpenAI")
+      return Response.json({ error }, { status: response.status === 408 || response.status === 504 ? 504 : 502 })
     }
 
     if (stream) {
@@ -76,7 +82,9 @@ export async function POST(request: Request) {
 
     return Response.json({ message: data.choices[0].message.content })
   } catch (error) {
-    console.error("Error al consultar OpenAI:", error)
-    return Response.json({ error: "No se pudo conectar con OpenAI." }, { status: 502 })
+    if (request.signal.aborted) throw error
+    console.error("Error al consultar OpenAI.")
+    const failure = providerRequestError(error, "OpenAI")
+    return Response.json({ error: failure.error }, { status: failure.status })
   }
 }

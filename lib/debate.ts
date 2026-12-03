@@ -1,10 +1,39 @@
+import { buildDebateTurnPrompt } from "@/lib/debate-prompt"
+import { limitResponseLines } from "@/lib/chat"
+import type { DebateExpression } from "@/lib/debate-expression"
+import type { PersonalityPresetId } from "@/lib/personalities"
+
 export type Message = {
   role: "user" | "assistant"
   content: string
 }
 
 export type DebateMessage = Message & {
-  provider?: "ollama" | "openai" | "mistral"
+  provider?: "ollama" | "openai" | "mistral" | "deepseek"
+  personalidad?: PersonalityPresetId | "moderadora"
+  expresion?: DebateExpression
+}
+
+export function getDebateMessageText(message: DebateMessage): string {
+  return message.content.replace(/^\[(Ollama|OpenAI|ChatGPT|Mistral)\]\s*/, "")
+}
+
+export function formatDebateTranscript(messages: DebateMessage[]): string {
+  return messages.map((message) => {
+    const speaker =
+      message.role === "user"
+        ? "Usuario"
+        : message.provider === "ollama"
+          ? "Ollama"
+          : message.provider === "openai"
+            ? "OpenAI"
+            : message.provider === "mistral"
+              ? "Mistral"
+              : message.provider === "deepseek"
+                ? "DeepSeek"
+                : "Asistente"
+    return `${speaker}: ${getDebateMessageText(message)}`
+  }).join("\n")
 }
 
 export type DebatePersonalities = {
@@ -13,6 +42,7 @@ export type DebatePersonalities = {
 }
 
 const MAX_TURNS = 5
+const MISTRAL_TIMEOUT_MS = 60_000
 
 type DebateJudgment = {
   winner: "ollama" | "openai" | "tie"
@@ -39,7 +69,7 @@ async function fetchResponse(
     throw new Error(`Error en ${endpoint}: ${typeof data === "object" && data !== null && "error" in data ? data.error : "respuesta inválida"}`)
   }
 
-  return data.message
+  return limitResponseLines(data.message)
 }
 
 function parseJudgment(content: string): DebateJudgment {
@@ -73,65 +103,68 @@ function parseJudgment(content: string): DebateJudgment {
   throw new Error("Mistral devolvió un veredicto no válido.")
 }
 
-async function getJudgment(debateResults: DebateMessage[]): Promise<DebateJudgment> {
+async function getJudgment(debateResults: DebateMessage[], model?: string): Promise<DebateJudgment> {
   const apiKey = process.env.MISTRAL_API_KEY
   if (!apiKey) {
     throw new Error("Falta configurar MISTRAL_API_KEY en el servidor.")
   }
 
-  const transcript = debateResults.map((message) => {
-    const speaker =
-      message.role === "user"
-        ? "Usuario"
-        : "provider" in message && message.provider === "ollama"
-          ? "Ollama"
-          : "provider" in message && message.provider === "openai"
-            ? "ChatGPT"
-            : "Asistente"
-    return `${speaker}: ${message.content.replace(/^\[(Ollama|ChatGPT)\]\s*/, "")}`
-  }).join("\n")
+  const transcript = formatDebateTranscript(debateResults)
 
-  const response = await fetch("https://api.mistral.ai/v1/chat/completions", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${apiKey}`,
-    },
-    body: JSON.stringify({
-      model: process.env.MISTRAL_MODEL || "mistral-small-latest",
-      response_format: {
-        type: "json_schema",
-        json_schema: {
-          name: "debate_judgment",
-          strict: true,
-          schema: {
-            type: "object",
-            properties: {
-              winner: { type: "string", enum: ["ollama", "openai", "tie"] },
-              shouldIntervene: { type: "boolean" },
-              intervention: { type: "string" },
+  const controller = new AbortController()
+  const timeout = setTimeout(() => controller.abort(), MISTRAL_TIMEOUT_MS)
+  let response: Response
+  let data: unknown
+  try {
+    response = await fetch("https://api.mistral.ai/v1/chat/completions", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify({
+        model: model || process.env.MISTRAL_MODEL || "mistral-small-latest",
+        response_format: {
+          type: "json_schema",
+          json_schema: {
+            name: "debate_judgment",
+            strict: true,
+            schema: {
+              type: "object",
+              properties: {
+                winner: { type: "string", enum: ["ollama", "openai", "tie"] },
+                shouldIntervene: { type: "boolean" },
+                intervention: { type: "string" },
+              },
+              required: ["winner", "shouldIntervene", "intervention"],
+              additionalProperties: false,
             },
-            required: ["winner", "shouldIntervene", "intervention"],
-            additionalProperties: false,
           },
         },
-      },
-      messages: [
-        {
-          role: "system",
-          content:
-            "Actúa como árbitro neutral del debate. Evalúa argumentos, precisión, coherencia y claridad. En winner indica exactamente ollama, openai o tie (empate). Establece shouldIntervene en true solo si es necesaria una corrección o aclaración importante no cubierta por los participantes; en ese caso, escribe la intervención en intervention. Si no es necesaria, usa false y una cadena vacía en intervention.",
-        },
-        {
-          role: "user",
-          content: `Transcripción completa:\n\n${transcript}`,
-        },
-      ],
-      stream: false,
-    }),
-  })
-
-  const data: unknown = await response.json()
+        messages: [
+          {
+            role: "system",
+            content:
+              "Actúa como árbitro neutral del debate. Evalúa argumentos, precisión, coherencia y claridad. En winner indica exactamente ollama, openai o tie (empate). Establece shouldIntervene en true solo si es necesaria una corrección o aclaración importante no cubierta por los participantes; en ese caso, escribe la intervención en intervention en un máximo de cinco líneas separadas por saltos de línea. Si no es necesaria, usa false y una cadena vacía en intervention.",
+          },
+          {
+            role: "user",
+            content: `Transcripción completa:\n\n${transcript}`,
+          },
+        ],
+        stream: false,
+      }),
+      signal: controller.signal,
+    })
+    data = await response.json()
+  } catch (error) {
+    if (controller.signal.aborted) {
+      throw new Error("Mistral no respondió en 60 segundos.")
+    }
+    throw error
+  } finally {
+    clearTimeout(timeout)
+  }
 
   if (!response.ok) {
     const detail =
@@ -162,13 +195,13 @@ async function getJudgment(debateResults: DebateMessage[]): Promise<DebateJudgme
   return parseJudgment(data.choices[0].message.content)
 }
 
-export async function judgeDebate(debateResults: DebateMessage[]): Promise<DebateMessage> {
-  const judgment = await getJudgment(debateResults)
+export async function judgeDebate(debateResults: DebateMessage[], model?: string): Promise<DebateMessage> {
+  const judgment = await getJudgment(debateResults, model)
   const winnerLabel =
     judgment.winner === "ollama"
       ? "Ollama"
       : judgment.winner === "openai"
-        ? "ChatGPT"
+      ? "OpenAI"
         : "Empate"
 
   const judgmentText =
@@ -178,7 +211,7 @@ export async function judgeDebate(debateResults: DebateMessage[]): Promise<Debat
 
   return {
     role: "assistant",
-    content: `[Mistral] ${judgmentText}`,
+    content: `[Mistral] ${limitResponseLines(judgmentText)}`,
     provider: "mistral",
   }
 }
@@ -186,6 +219,18 @@ export async function judgeDebate(debateResults: DebateMessage[]): Promise<Debat
 export async function generateDebate(initialMessages: Message[], personalities?: DebatePersonalities): Promise<DebateMessage[]> {
   const conversationHistory: Message[] = [...initialMessages]
   const debateResults: DebateMessage[] = [...initialMessages]
+  const debateTopic = initialMessages.find((message) => message.role === "user")?.content
+    ?? initialMessages[0].content
+  const firstUserIndex = conversationHistory.findIndex((message) => message.role === "user")
+
+  if (firstUserIndex === -1) {
+    conversationHistory.push({ role: "user", content: buildDebateTurnPrompt(debateTopic) })
+  } else {
+    conversationHistory[firstUserIndex] = {
+      ...conversationHistory[firstUserIndex],
+      content: buildDebateTurnPrompt(debateTopic),
+    }
+  }
 
   for (let turn = 0; turn < MAX_TURNS; turn++) {
     const isOllamaTurn = turn % 2 === 0
@@ -196,7 +241,7 @@ export async function generateDebate(initialMessages: Message[], personalities?:
 
     conversationHistory.push({
       role: "assistant",
-      content: response,
+      content: `[${assistantName}] ${response}`,
     })
 
     debateResults.push({
@@ -208,7 +253,7 @@ export async function generateDebate(initialMessages: Message[], personalities?:
     if (turn < MAX_TURNS - 1) {
       conversationHistory.push({
         role: "user",
-        content: "Continúa.",
+        content: buildDebateTurnPrompt(debateTopic, assistantName, response),
       })
     }
   }

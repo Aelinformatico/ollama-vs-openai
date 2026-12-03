@@ -1,4 +1,4 @@
-import type { DebatePersonalities } from "./debate"
+import type { DebateMessage, DebatePersonalities } from "./debate"
 
 type Message = {
   role: "user" | "assistant"
@@ -7,6 +7,14 @@ type Message = {
 
 function isNonEmptyString(value: unknown): value is string {
   return typeof value === "string" && value.trim().length > 0
+}
+
+export function limitResponseLines(content: string): string {
+  let lineBreaks = 0
+  return content.replace(/\r\n|\r|\n/g, (lineBreak) => {
+    lineBreaks++
+    return lineBreaks < 5 ? lineBreak : " "
+  })
 }
 
 function isMessage(value: unknown): value is Message {
@@ -28,6 +36,38 @@ export function isChatBody(body: unknown): body is { messages: Message[]; person
     body.messages.every(isMessage) &&
     (!("personality" in body) || isNonEmptyString(body.personality))
   )
+}
+
+export function isDebateTranscript(body: unknown): body is { messages: DebateMessage[] } {
+  return isChatBody(body) && body.messages.some((message) => message.role === "user") &&
+    body.messages.some((message) => message.role === "assistant") &&
+    body.messages.every((message) =>
+      message.role === "user" ||
+      ("provider" in message &&
+        (message.provider === "ollama" || message.provider === "openai" || message.provider === "mistral"))
+    )
+}
+
+export type Moderation = {
+  agreements: string[]
+  disagreements: string[]
+  openQuestion: string
+}
+
+export function isModeration(value: unknown): value is Moderation {
+  if (typeof value !== "object" || value === null) return false
+  const result = value as Record<string, unknown>
+  const isList = (list: unknown): list is string[] =>
+    Array.isArray(list) && list.every(isNonEmptyString)
+  return isList(result.agreements) && isList(result.disagreements) && isNonEmptyString(result.openQuestion)
+}
+
+export function formatModeration(moderation: Moderation): string {
+  return limitResponseLines([
+    `Acuerdos: ${moderation.agreements.length > 0 ? moderation.agreements.join("; ") : "No se identificaron acuerdos."}`,
+    `Desacuerdos: ${moderation.disagreements.length > 0 ? moderation.disagreements.join("; ") : "No se identificaron desacuerdos."}`,
+    `Cuestión abierta: ${moderation.openQuestion}`,
+  ].join("\n"))
 }
 
 export function isDebateBody(body: unknown): body is ({
